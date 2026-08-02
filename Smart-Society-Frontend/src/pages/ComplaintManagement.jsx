@@ -1,17 +1,16 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Plus, Filter, LayoutGrid, List, Search } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
-import { complaints } from '../data/complaints'
 import { DataTable } from '../components/ui/DataTable'
 import { StatusBadge, PriorityBadge } from '../components/ui/Badge'
 import { Avatar } from '../components/ui/Avatar'
 import { SearchBar } from '../components/ui/SearchBar'
 import Button from '../components/ui/Button'
 import { Card, CardContent } from '../components/ui/Card'
-import { StatCard } from '../components/ui/StatCard'
 import { formatRelative, filterBySearch } from '../utils/formatters'
 import { COMPLAINT_STATUS, COMPLAINT_PRIORITY, COMPLAINT_CATEGORIES, ITEMS_PER_PAGE } from '../constants'
+import api from '../services/api'
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -29,7 +28,30 @@ export default function ComplaintManagement() {
   const [page, setPage] = useState(1)
   const perPage = ITEMS_PER_PAGE
 
-  let filtered = filterBySearch(complaints, search, ['title','residentName','residentApartment','id'])
+  const [complaints, setComplaints] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    api.get('/complaints')
+      .then((res) => {
+        const mapped = res.data.map(c => ({
+          id: c.id,
+          title: c.title,
+          description: c.description,
+          category: c.category,
+          priority: c.priority,
+          status: c.status,
+          createdAt: c.created_at,
+          residentName: `${c.first_name} ${c.last_name}`,
+          residentApartment: c.apartment,
+        }))
+        setComplaints(mapped)
+      })
+      .catch((err) => console.error('Failed to load complaints:', err))
+      .finally(() => setLoading(false))
+  }, [])
+
+  let filtered = filterBySearch(complaints, search, ['title', 'residentName', 'residentApartment', 'id'])
   if (statusFilter !== 'all') filtered = filtered.filter(c => c.status === statusFilter)
   if (priorityFilter !== 'all') filtered = filtered.filter(c => c.priority === priorityFilter)
   if (categoryFilter !== 'all') filtered = filtered.filter(c => c.category === categoryFilter)
@@ -51,7 +73,7 @@ export default function ComplaintManagement() {
       label: 'ID',
       sortable: true,
       width: 110,
-      render: (v) => <span className="text-xs font-mono text-gray-400">{v}</span>,
+      render: (v) => <span className="text-xs font-mono text-gray-400">#{v}</span>,
     },
     {
       key: 'title',
@@ -70,7 +92,7 @@ export default function ComplaintManagement() {
       sortable: true,
       render: (v, row) => (
         <div className="flex items-center gap-2">
-          <Avatar src={row.residentAvatar} name={v} size="xs" />
+          <Avatar name={v} size="xs" />
           <div>
             <p className="text-sm font-medium">{v}</p>
             <p className="text-xs text-gray-400">{row.residentApartment}</p>
@@ -112,18 +134,18 @@ export default function ComplaintManagement() {
 
   return (
     <motion.div variants={containerVariants} initial="hidden" animate="visible" className="space-y-6">
-      {/* Header */}
       <motion.div variants={itemVariants} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 font-display">Complaint Management</h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">Track and resolve resident complaints efficiently</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+            Track and resolve resident complaints efficiently{loading && ' · Loading...'}
+          </p>
         </div>
         <Link to="/complaints/create">
           <Button leftIcon={<Plus size={16} />} size="md">New Complaint</Button>
         </Link>
       </motion.div>
 
-      {/* Stats */}
       <motion.div variants={itemVariants} className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { label: 'Open', value: stats.open, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20', click: () => setStatusFilter('open') },
@@ -138,7 +160,6 @@ export default function ComplaintManagement() {
         ))}
       </motion.div>
 
-      {/* Filters & View Toggle */}
       <motion.div variants={itemVariants}>
         <Card>
           <CardContent>
@@ -208,7 +229,6 @@ export default function ComplaintManagement() {
         </Card>
       </motion.div>
 
-      {/* Table / Grid */}
       <motion.div variants={itemVariants}>
         {viewMode === 'table' ? (
           <DataTable
@@ -228,7 +248,7 @@ export default function ComplaintManagement() {
                   className="bg-white dark:bg-gray-800 rounded-2xl p-4 border border-gray-100 dark:border-gray-700/50 shadow-card cursor-pointer hover:shadow-card-hover transition-all"
                 >
                   <div className="flex items-start justify-between mb-3">
-                    <span className="text-xs font-mono text-gray-400">{c.id}</span>
+                    <span className="text-xs font-mono text-gray-400">#{c.id}</span>
                     <div className="flex gap-1.5">
                       <PriorityBadge priority={c.priority} />
                       <StatusBadge status={c.status} />
@@ -238,7 +258,7 @@ export default function ComplaintManagement() {
                   <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 line-clamp-2">{c.description}</p>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Avatar src={c.residentAvatar} name={c.residentName} size="xs" />
+                      <Avatar name={c.residentName} size="xs" />
                       <span className="text-xs text-gray-500">{c.residentApartment}</span>
                     </div>
                     <span className="text-xs text-gray-400">{formatRelative(c.createdAt)}</span>

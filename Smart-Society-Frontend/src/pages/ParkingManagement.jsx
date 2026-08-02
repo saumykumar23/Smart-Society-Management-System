@@ -1,26 +1,23 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Car, Grid3X3, List, Search, Plus, Zap } from 'lucide-react'
-import { parkingSlots, parkingStats } from '../data/parking'
-import { vehicles } from '../data/vehicles'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { SearchBar } from '../components/ui/SearchBar'
 import { StatusBadge, Badge } from '../components/ui/Badge'
 import { DataTable } from '../components/ui/DataTable'
 import { cn } from '../utils/cn'
 import { filterBySearch } from '../utils/formatters'
+import api from '../services/api'
 
 const statusColors = {
-  available: 'bg-green-100 dark:bg-green-900/30 border-green-300 dark:border-green-700',
+  vacant: 'bg-green-100 dark:bg-green-900/30 border-green-300 dark:border-green-700',
   occupied: 'bg-red-100 dark:bg-red-900/30 border-red-300 dark:border-red-700',
   reserved: 'bg-blue-100 dark:bg-blue-900/30 border-blue-300 dark:border-blue-700',
-  maintenance: 'bg-orange-100 dark:bg-orange-900/30 border-orange-300 dark:border-orange-700',
 }
 const statusDot = {
-  available: 'bg-green-500',
+  vacant: 'bg-green-500',
   occupied: 'bg-red-500',
   reserved: 'bg-blue-500',
-  maintenance: 'bg-orange-500',
 }
 
 export default function ParkingManagement() {
@@ -28,7 +25,27 @@ export default function ParkingManagement() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
 
-  const filteredSlots = parkingSlots.filter(s => {
+  const [slots, setSlots] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    api.get('/parking')
+      .then((res) => {
+        const mapped = res.data.map(s => ({
+          id: s.id,
+          label: s.slot_no,
+          status: s.status,
+          vehicleNumber: s.vehicle_no,
+          vehicleType: s.vehicle_type,
+          residentName: s.first_name ? `${s.first_name} ${s.last_name}` : null,
+        }))
+        setSlots(mapped)
+      })
+      .catch((err) => console.error('Failed to load parking:', err))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const filteredSlots = slots.filter(s => {
     if (filter !== 'all' && s.status !== filter) return false
     if (search) {
       const q = search.toLowerCase()
@@ -37,31 +54,41 @@ export default function ParkingManagement() {
     return true
   })
 
+  // "Vehicles" view = occupied slots, since there's no separate vehicles table
+  const vehicles = slots.filter(s => s.status === 'occupied' && s.vehicleNumber)
+
   const vehicleColumns = [
     { key: 'vehicleNumber', label: 'Vehicle No.', sortable: true, render: v => <span className="font-mono font-semibold text-sm">{v}</span> },
-    { key: 'brand', label: 'Vehicle', render: (v, row) => <div><p className="font-medium">{row.brand} {row.model?.split(' ').slice(-1)[0]}</p><p className="text-xs text-gray-400">{row.color} · {row.fuelType}</p></div> },
-    { key: 'residentName', label: 'Owner', sortable: true, render: (v, row) => <div><p>{v}</p><p className="text-xs text-gray-400">{row.residentApartment}</p></div> },
-    { key: 'parkingSlot', label: 'Slot', render: v => <Badge variant="primary">{v}</Badge> },
-    { key: 'type', label: 'Type', render: v => <span className="capitalize text-xs">{v.replace('_', ' ')}</span> },
-    { key: 'isEV', label: '', render: v => v ? <span className="flex items-center gap-1 text-xs text-green-600"><Zap size={12} /> EV</span> : null },
-    { key: 'isActive', label: 'Status', render: v => <StatusBadge status={v ? 'active' : 'inactive'} /> },
+    { key: 'vehicleType', label: 'Type', render: v => <span className="capitalize text-xs">{v}</span> },
+    { key: 'residentName', label: 'Owner', sortable: true, render: v => <span>{v || '—'}</span> },
+    { key: 'label', label: 'Slot', render: v => <Badge variant="primary">{v}</Badge> },
+    { key: 'status', label: 'Status', render: v => <StatusBadge status="active" /> },
   ]
+
+  const stats = {
+    total: slots.length,
+    vacant: slots.filter(s => s.status === 'vacant').length,
+    occupied: slots.filter(s => s.status === 'occupied').length,
+    reserved: slots.filter(s => s.status === 'reserved').length,
+  }
+  const occupancyRate = stats.total > 0 ? Math.round((stats.occupied / stats.total) * 100) : 0
 
   return (
     <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 font-display">Parking Management</h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">Real-time parking slot overview and vehicle registry</p>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+          Real-time parking slot overview{loading && ' · Loading...'}
+        </p>
       </div>
 
-      {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         {[
-          { label: 'Total Slots', value: parkingStats.total, color: 'text-gray-900 dark:text-gray-100', bg: 'bg-gray-50 dark:bg-gray-800' },
-          { label: 'Available', value: parkingStats.available, color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/20' },
-          { label: 'Occupied', value: parkingStats.occupied, color: 'text-red-600', bg: 'bg-red-50 dark:bg-red-900/20' },
-          { label: 'Reserved', value: parkingStats.reserved, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20' },
-          { label: 'Occupancy', value: `${parkingStats.occupancyRate}%`, color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-900/20' },
+          { label: 'Total Slots', value: stats.total, color: 'text-gray-900 dark:text-gray-100', bg: 'bg-gray-50 dark:bg-gray-800' },
+          { label: 'Vacant', value: stats.vacant, color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/20' },
+          { label: 'Occupied', value: stats.occupied, color: 'text-red-600', bg: 'bg-red-50 dark:bg-red-900/20' },
+          { label: 'Reserved', value: stats.reserved, color: 'text-blue-600', bg: 'bg-blue-50 dark:bg-blue-900/20' },
+          { label: 'Occupancy', value: `${occupancyRate}%`, color: 'text-purple-600', bg: 'bg-purple-50 dark:bg-purple-900/20' },
         ].map((s, i) => (
           <div key={i} className={`${s.bg} rounded-2xl p-4 border border-gray-100 dark:border-gray-700/50 text-center`}>
             <p className={`text-2xl font-bold ${s.color}`}>{s.value}</p>
@@ -70,7 +97,6 @@ export default function ParkingManagement() {
         ))}
       </div>
 
-      {/* Tabs */}
       <div className="flex gap-2 border-b border-gray-200 dark:border-gray-700">
         {[{ id: 'grid', label: 'Slot Grid', icon: Grid3X3 }, { id: 'vehicles', label: 'Vehicles', icon: Car }].map(t => (
           <button
@@ -84,13 +110,12 @@ export default function ParkingManagement() {
         ))}
       </div>
 
-      {/* Slot Grid */}
       {activeTab === 'grid' && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row gap-3">
             <SearchBar value={search} onChange={setSearch} onClear={() => setSearch('')} placeholder="Search slot, vehicle, resident..." />
             <div className="flex gap-2">
-              {['all', 'available', 'occupied', 'reserved', 'maintenance'].map(f => (
+              {['all', 'vacant', 'occupied', 'reserved'].map(f => (
                 <button
                   key={f}
                   onClick={() => setFilter(f)}
@@ -104,7 +129,6 @@ export default function ParkingManagement() {
             </div>
           </div>
 
-          {/* Legend */}
           <div className="flex flex-wrap gap-4 text-xs">
             {Object.entries(statusDot).map(([s, c]) => (
               <div key={s} className="flex items-center gap-1.5">
@@ -128,7 +152,6 @@ export default function ParkingManagement() {
                 >
                   <div className={`w-2 h-2 rounded-full ${statusDot[slot.status]}`} />
                   <span className="text-[9px] font-bold text-gray-600 dark:text-gray-400 mt-0.5 leading-none">{slot.label}</span>
-                  {slot.isEV && <Zap size={8} className="text-green-600 mt-0.5" />}
                 </motion.div>
               ))}
             </div>
@@ -136,7 +159,6 @@ export default function ParkingManagement() {
         </div>
       )}
 
-      {/* Vehicles Table */}
       {activeTab === 'vehicles' && (
         <Card>
           <CardContent>
@@ -145,7 +167,7 @@ export default function ParkingManagement() {
             </div>
             <DataTable
               columns={vehicleColumns}
-              data={filterBySearch(vehicles, search, ['vehicleNumber','brand','model','residentName','residentApartment'])}
+              data={filterBySearch(vehicles, search, ['vehicleNumber', 'residentName', 'label'])}
             />
           </CardContent>
         </Card>

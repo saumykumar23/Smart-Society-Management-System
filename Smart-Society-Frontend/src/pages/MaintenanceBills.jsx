@@ -1,7 +1,6 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { CreditCard, Download, Filter, TrendingDown, TrendingUp, CheckCircle, Clock, AlertCircle } from 'lucide-react'
-import { bills, monthlyRevenue } from '../data/bills'
 import { useAuth } from '../context/AuthContext'
 import { DataTable } from '../components/ui/DataTable'
 import { StatusBadge, Badge } from '../components/ui/Badge'
@@ -11,6 +10,7 @@ import Button from '../components/ui/Button'
 import { formatCurrency, formatDate, filterBySearch } from '../utils/formatters'
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 import toast from 'react-hot-toast'
+import api from '../services/api'
 
 export default function MaintenanceBills() {
   const { currentUser } = useAuth()
@@ -20,14 +20,56 @@ export default function MaintenanceBills() {
   const perPage = 10
 
   const isAdmin = currentUser?.role === 'admin'
-  const myBills = isAdmin ? bills : bills.filter(b => b.residentId === 'RES-0002')
-  let filtered = filterBySearch(myBills, search, ['residentName', 'residentApartment', 'invoiceNumber', 'month'])
-  if (statusFilter !== 'all') filtered = filtered.filter(b => b.status === statusFilter)
-  const paginated = filtered.slice((page-1)*perPage, page*perPage)
 
-  const totalCollected = myBills.filter(b => b.status === 'paid').reduce((s, b) => s + b.totalAmount, 0)
-  const totalPending = myBills.filter(b => b.status === 'pending').reduce((s, b) => s + b.totalAmount, 0)
-  const totalOverdue = myBills.filter(b => b.status === 'overdue').reduce((s, b) => s + b.totalAmount, 0)
+  const [bills, setBills] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    api.get('/bills')
+      .then((res) => {
+        const mapped = res.data.map(b => ({
+          id: b.id,
+          invoiceNumber: `INV-${String(b.id).padStart(5, '0')}`,
+          residentName: `${b.first_name} ${b.last_name}`,
+          residentApartment: b.apartment,
+          month: b.month,
+          amount: Number(b.amount),
+          dueDate: b.due_date,
+          status: b.status,
+          paymentMethod: b.payment_method,
+        }))
+        setBills(mapped)
+      })
+      .catch((err) => console.error('Failed to load bills:', err))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const markPaid = async (id) => {
+    try {
+      await api.put(`/bills/${id}/pay`, { payment_method: 'UPI' })
+      setBills(prev => prev.map(b => b.id === id ? { ...b, status: 'paid' } : b))
+      toast.success('Bill marked as paid')
+    } catch (err) {
+      toast.error('Failed to update bill')
+    }
+  }
+
+  let filtered = filterBySearch(bills, search, ['residentName', 'residentApartment', 'invoiceNumber', 'month'])
+  if (statusFilter !== 'all') filtered = filtered.filter(b => b.status === statusFilter)
+  const paginated = filtered.slice((page - 1) * perPage, page * perPage)
+
+  const totalCollected = bills.filter(b => b.status === 'paid').reduce((s, b) => s + b.amount, 0)
+  const totalPending = bills.filter(b => b.status === 'unpaid').reduce((s, b) => s + b.amount, 0)
+  const totalOverdue = bills.filter(b => b.status === 'overdue').reduce((s, b) => s + b.amount, 0)
+
+  // Monthly revenue chart data, computed from real bills
+  const monthlyRevenue = Object.values(
+    bills.reduce((acc, b) => {
+      if (!acc[b.month]) acc[b.month] = { month: b.month, collected: 0 }
+      if (b.status === 'paid') acc[b.month].collected += b.amount
+      return acc
+    }, {})
+  ).sort((a, b) => a.month.localeCompare(b.month))
 
   const columns = [
     { key: 'invoiceNumber', label: 'Invoice', render: v => <span className="text-xs font-mono text-gray-400">{v}</span> },
@@ -35,21 +77,13 @@ export default function MaintenanceBills() {
       <div><p className="text-sm font-medium">{v}</p><p className="text-xs text-gray-400">{row.residentApartment}</p></div>
     )}] : []),
     { key: 'month', label: 'Month', sortable: true },
-    {
-      key: 'breakdown', label: 'Breakdown', render: (v) => (
-        <div className="text-xs space-y-0.5">
-          <span className="block text-gray-500">Maint: {formatCurrency(v.maintenance)}</span>
-          <span className="block text-gray-500">Elec: {formatCurrency(v.electricity)}</span>
-        </div>
-      )
-    },
-    { key: 'totalAmount', label: 'Amount', sortable: true, render: v => <span className="font-semibold">{formatCurrency(v)}</span> },
+    { key: 'amount', label: 'Amount', sortable: true, render: v => <span className="font-semibold">{formatCurrency(v)}</span> },
     { key: 'dueDate', label: 'Due Date', sortable: true, render: v => <span className="text-xs">{formatDate(v)}</span> },
     { key: 'status', label: 'Status', render: v => <StatusBadge status={v} /> },
     {
       key: 'id', label: 'Action', align: 'right',
       render: (v, row) => row.status !== 'paid' ? (
-        <Button size="xs" onClick={(e) => { e.stopPropagation(); toast.success('Redirecting to payment gateway...') }}>Pay Now</Button>
+        <Button size="xs" onClick={(e) => { e.stopPropagation(); markPaid(v) }}>Mark Paid</Button>
       ) : (
         <Button size="xs" variant="ghost" leftIcon={<Download size={12} />} onClick={(e) => { e.stopPropagation(); toast.success('Invoice downloaded') }}>Invoice</Button>
       )
@@ -61,11 +95,12 @@ export default function MaintenanceBills() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 font-display">Maintenance Bills</h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">{isAdmin ? 'Society-wide billing overview' : 'Your monthly maintenance bills'}</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+            {isAdmin ? 'Society-wide billing overview' : 'Your monthly maintenance bills'}{loading && ' · Loading...'}
+          </p>
         </div>
       </div>
 
-      {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {[
           { label: 'Total Collected', value: formatCurrency(totalCollected), icon: CheckCircle, color: 'text-green-600', bg: 'bg-green-50 dark:bg-green-900/20' },
@@ -84,8 +119,7 @@ export default function MaintenanceBills() {
         ))}
       </div>
 
-      {/* Chart */}
-      {isAdmin && (
+      {isAdmin && monthlyRevenue.length > 0 && (
         <Card>
           <CardHeader><CardTitle>Monthly Collection Trend</CardTitle></CardHeader>
           <CardContent>
@@ -108,7 +142,6 @@ export default function MaintenanceBills() {
         </Card>
       )}
 
-      {/* Table */}
       <Card>
         <CardContent>
           <div className="flex flex-col sm:flex-row gap-3 mb-4">
@@ -120,7 +153,7 @@ export default function MaintenanceBills() {
             >
               <option value="all">All Status</option>
               <option value="paid">Paid</option>
-              <option value="pending">Pending</option>
+              <option value="unpaid">Unpaid</option>
               <option value="overdue">Overdue</option>
             </select>
           </div>
