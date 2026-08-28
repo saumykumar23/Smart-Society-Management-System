@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start frontend",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": {
+        "cwd": "${workspaceFolder}\\Smart-Society-Frontend"
+      },
+      "isBackground": true,
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      "label": "Start backend",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": {
+        "cwd": "${workspaceFolder}\\smart-society-backend"
+      },
+      "isBackground": true,
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      "label": "Run frontend and backend",
+      "dependsOn": [
+        "Start frontend",
+        "Start backend"
+      ],
+      "dependsOrder": "parallel",
+      "inAgents": true
+    }
+  ]
+}
